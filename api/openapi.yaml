@@ -1,0 +1,1050 @@
+openapi: 3.0.3
+info:
+  title: Shopping List API
+  version: 0.1.0
+  description: |
+    HTTP API и контракт SSE-событий для совместного ведения списков покупок (`shopping-list`).
+    Аутентификация выполняется по JWT `access` токену (30 минут), выдаваемому вместе с
+    `refresh` токеном (6 месяцев / 180 суток) при обмене одноразовой CLI-ссылки.
+security:
+  - bearerAuth: []
+tags:
+  - name: System
+    description: Служебные эндпоинты
+  - name: Auth
+    description: Обмен одноразовой ссылки, обновление JWT и профиль
+  - name: Lists
+    description: Управление списками покупок
+  - name: Members
+    description: Участники списка покупок
+  - name: Sharing
+    description: QR-приглашения и совместный доступ
+  - name: Items
+    description: Товары в списке покупок
+
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      operationId: getHealthz
+      summary: Проверка живости сервера
+      security: []
+      responses:
+        '200':
+          description: Сервер работает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /auth/exchange:
+    servers:
+      - url: /api/v1
+    post:
+      tags: [Auth]
+      operationId: exchangeLoginLink
+      summary: Обмен одноразового токена из CLI-ссылки на пару JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExchangeTokenRequest'
+      responses:
+        '200':
+          description: Пара JWT-токенов (access 30m, refresh 180d)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    servers:
+      - url: /api/v1
+    post:
+      tags: [Auth]
+      operationId: refreshAuthToken
+      summary: Обновление пары JWT по refresh-токену с ротацией
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Новая пара JWT-токенов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokensResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    servers:
+      - url: /api/v1
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Завершение текущей сессии и отзыв refresh-токена
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '204':
+          description: Сессия завершена
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    servers:
+      - url: /api/v1
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Получить профиль текущего аутентифицированного пользователя
+      responses:
+        '200':
+          description: Профиль текущего пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /lists:
+    servers:
+      - url: /api/v1
+    get:
+      tags: [Lists]
+      operationId: listShoppingLists
+      summary: Перечень списков покупок в области видимости пользователя
+      responses:
+        '200':
+          description: Списки покупок, доступные текущему пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingListSummaryListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Lists]
+      operationId: createShoppingList
+      summary: Создать новый список покупок
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateListRequest'
+      responses:
+        '201':
+          description: Список покупок создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /lists/{listId}:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    get:
+      tags: [Lists]
+      operationId: getShoppingList
+      summary: Получить список покупок с товарами и участниками
+      responses:
+        '200':
+          description: Детальные данные списка покупок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Lists]
+      operationId: updateShoppingList
+      summary: Переименовать список покупок (доступно любому участнику)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateListRequest'
+      responses:
+        '200':
+          description: Обновлённый список покупок
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Lists]
+      operationId: deleteShoppingList
+      summary: Удалить список покупок (доступно только автору списка)
+      responses:
+        '204':
+          description: Список покупок удалён
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lists/{listId}/leave:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    post:
+      tags: [Lists]
+      operationId: leaveShoppingList
+      summary: Покинуть общий список покупок (для участника, не являющегося автором)
+      responses:
+        '204':
+          description: Пользователь покинул список
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /lists/{listId}/members:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    get:
+      tags: [Members]
+      operationId: listShoppingListMembers
+      summary: Получить перечень участников списка покупок
+      responses:
+        '200':
+          description: Участники списка
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListMembersResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lists/{listId}/members/{userId}:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+      - name: userId
+        in: path
+        required: true
+        description: Идентификатор исключаемого участника
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [Members]
+      operationId: removeShoppingListMember
+      summary: Исключить участника из списка покупок (доступно только автору списка)
+      responses:
+        '204':
+          description: Участник исключён
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lists/{listId}/invite:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    post:
+      tags: [Sharing]
+      operationId: createOrRotateListInvite
+      summary: Сгенерировать или перевыпустить секрет и ссылку для QR-приглашения (только автор)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInviteRequest'
+      responses:
+        '201':
+          description: Секрет приглашения и ссылка для QR-кода созданы
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListInvite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Sharing]
+      operationId: revokeListInvite
+      summary: Отозвать активный секрет приглашения (только автор)
+      responses:
+        '204':
+          description: Секрет приглашения отозван
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sharing/join:
+    servers:
+      - url: /api/v1
+    post:
+      tags: [Sharing]
+      operationId: joinShoppingListBySecret
+      summary: Добавить список покупок в область видимости по секрету из QR-кода
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinListRequest'
+      responses:
+        '200':
+          description: Список покупок добавлен в область видимости (или уже был доступен)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+
+  /lists/{listId}/items:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    post:
+      tags: [Items]
+      operationId: createShoppingItem
+      summary: Добавить товар в список покупок (обязательно только название; количество, единица измерения и комментарий опциональны)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateItemRequest'
+      responses:
+        '201':
+          description: Товар добавлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lists/{listId}/items/{itemId}:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+      - name: itemId
+        in: path
+        required: true
+        description: Идентификатор товара
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [Items]
+      operationId: updateShoppingItem
+      summary: Изменить товар (название, количество, единицу измерения, комментарий) и/или статус «куплено»
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateItemRequest'
+      responses:
+        '200':
+          description: Обновлённый товар
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Item'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Items]
+      operationId: deleteShoppingItem
+      summary: Удалить товар из списка покупок
+      responses:
+        '204':
+          description: Товар удалён
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lists/{listId}/events:
+    servers:
+      - url: /api/v1
+    parameters:
+      - $ref: '#/components/parameters/ListId'
+    get:
+      tags: [Lists]
+      operationId: streamShoppingListEvents
+      summary: SSE-поток событий изменения списка покупок в реальном времени
+      description: |
+        Возвращает поток `text/event-stream`, аутентифицированный заголовком `Authorization: Bearer <access_token>`.
+        Каждое SSE-событие содержит JSON-объект схемы `ListEvent` в поле `data:` и монотонный `revision` списка в поле `id:`.
+      responses:
+        '200':
+          description: Поток Server-Sent Events
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE-фреймы с JSON-полезной нагрузкой ListEvent
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access-токен (срок жизни 30 минут)
+
+  parameters:
+    ListId:
+      name: listId
+      in: path
+      required: true
+      description: Идентификатор списка покупок
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Ошибка валидации входных данных
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Требуется действительный JWT access-токен
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Недостаточно прав для выполнения операции
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Конфликт состояния ресурса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Gone:
+      description: Приглашение отозвано или просрочено
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+          example: Некорректные параметры запроса
+
+    User:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        created_at:
+          type: string
+          format: date-time
+
+    ExchangeTokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+
+    RefreshTokenRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          minLength: 1
+
+    AuthTokensResponse:
+      type: object
+      required:
+        - access_token
+        - refresh_token
+        - token_type
+        - access_expires_at
+        - refresh_expires_at
+        - user
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        access_expires_at:
+          type: string
+          format: date-time
+        refresh_expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/User'
+
+    MemberRole:
+      type: string
+      enum: [owner, member]
+
+    ListMember:
+      type: object
+      required: [user_id, name, role, joined_at]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/MemberRole'
+        joined_at:
+          type: string
+          format: date-time
+
+    ListMembersResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListMember'
+
+    ShoppingListSummary:
+      type: object
+      required:
+        - id
+        - name
+        - owner_id
+        - is_owner
+        - revision
+        - items_total
+        - items_purchased
+        - members_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        owner_id:
+          type: string
+          format: uuid
+        is_owner:
+          type: boolean
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        items_total:
+          type: integer
+          minimum: 0
+        items_purchased:
+          type: integer
+          minimum: 0
+        members_count:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ShoppingListSummaryListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShoppingListSummary'
+
+    ListInviteStatus:
+      type: object
+      required: [active]
+      properties:
+        active:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ShoppingList:
+      type: object
+      required:
+        - id
+        - name
+        - owner_id
+        - is_owner
+        - revision
+        - items_total
+        - items_purchased
+        - members_count
+        - created_at
+        - updated_at
+        - items
+        - members
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        owner_id:
+          type: string
+          format: uuid
+        is_owner:
+          type: boolean
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        items_total:
+          type: integer
+          minimum: 0
+        items_purchased:
+          type: integer
+          minimum: 0
+        members_count:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListMember'
+        active_invite:
+          $ref: '#/components/schemas/ListInviteStatus'
+          nullable: true
+
+    CreateListRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    UpdateListRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    CreateInviteRequest:
+      type: object
+      properties:
+        expires_in_seconds:
+          type: integer
+          minimum: 60
+          maximum: 2592000
+          nullable: true
+          description: Опциональный срок действия приглашения в секундах (по умолчанию 3600 — 1 час)
+
+    ListInvite:
+      type: object
+      required: [list_id, secret, invite_url, expires_at, created_at]
+      properties:
+        list_id:
+          type: string
+          format: uuid
+        secret:
+          type: string
+        invite_url:
+          type: string
+          description: URL для кодирования в QR-код (содержит секрет во fragment)
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    JoinListRequest:
+      type: object
+      required: [secret]
+      properties:
+        secret:
+          type: string
+          minLength: 1
+
+    Item:
+      type: object
+      required: [id, list_id, name, purchased, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        list_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        quantity:
+          type: number
+          format: double
+          minimum: 0.0001
+          nullable: true
+          description: Опциональное положительное количество товара
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 20
+          nullable: true
+          description: "Опциональная единица измерения (например: шт, кг, л, уп)"
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          nullable: true
+          description: Опциональный комментарий к товару (например, срок годности или бренд)
+        purchased:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateItemRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        quantity:
+          type: number
+          format: double
+          minimum: 0.0001
+          nullable: true
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 20
+          nullable: true
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          nullable: true
+
+    UpdateItemRequest:
+      type: object
+      description: Частичное обновление товара; явная передача null очищает опциональное поле
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        quantity:
+          type: number
+          format: double
+          minimum: 0.0001
+          nullable: true
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 20
+          nullable: true
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          nullable: true
+        purchased:
+          type: boolean
+
+    ListEvent:
+      type: object
+      description: Полезная нагрузка SSE-события (поле `data` в потоке `/lists/{listId}/events`)
+      required: [type, list_id, revision, occurred_at]
+      discriminator:
+        propertyName: type
+        mapping:
+          list.sync: '#/components/schemas/ListSyncEvent'
+          list.updated: '#/components/schemas/ListUpdatedEvent'
+          list.deleted: '#/components/schemas/ListDeletedEvent'
+          item.created: '#/components/schemas/ItemCreatedEvent'
+          item.updated: '#/components/schemas/ItemUpdatedEvent'
+          item.deleted: '#/components/schemas/ItemDeletedEvent'
+          member.joined: '#/components/schemas/MemberJoinedEvent'
+          member.removed: '#/components/schemas/MemberRemovedEvent'
+      properties:
+        type:
+          $ref: '#/components/schemas/ListEventType'
+        list_id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+        occurred_at:
+          type: string
+          format: date-time
+
+    ListEventType:
+      type: string
+      enum:
+        - list.sync
+        - list.updated
+        - list.deleted
+        - item.created
+        - item.updated
+        - item.deleted
+        - member.joined
+        - member.removed
+
+    ListSyncEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [list.sync]
+
+    ListUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, list]
+          properties:
+            type:
+              type: string
+              enum: [list.updated]
+            list:
+              $ref: '#/components/schemas/ShoppingListSummary'
+
+    ListDeletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [list.deleted]
+
+    ItemCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, item]
+          properties:
+            type:
+              type: string
+              enum: [item.created]
+            item:
+              $ref: '#/components/schemas/Item'
+
+    ItemUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, item]
+          properties:
+            type:
+              type: string
+              enum: [item.updated]
+            item:
+              $ref: '#/components/schemas/Item'
+
+    ItemDeletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, item_id]
+          properties:
+            type:
+              type: string
+              enum: [item.deleted]
+            item_id:
+              type: string
+              format: uuid
+
+    MemberJoinedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, member]
+          properties:
+            type:
+              type: string
+              enum: [member.joined]
+            member:
+              $ref: '#/components/schemas/ListMember'
+
+    MemberRemovedEvent:
+      allOf:
+        - $ref: '#/components/schemas/ListEvent'
+        - type: object
+          required: [type, user_id]
+          properties:
+            type:
+              type: string
+              enum: [member.removed]
+            user_id:
+              type: string
+              format: uuid

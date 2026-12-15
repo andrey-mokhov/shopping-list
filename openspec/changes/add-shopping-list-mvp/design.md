@@ -59,7 +59,9 @@
 │       └── pwa/                  # Регистрация Service Worker, индикатор сети
 ├── openspec/                     # Спецификации OpenSpec
 ├── Makefile
-├── Dockerfile                    # Сборка Go API-сервера
+├── Dockerfile                    # Go API-сервер: этап dev (reflex + Delve) и продакшен-этап
+├── compose.dev.yaml              # Локальный запуск и отладка API (Postman, IDE)
+├── reflex.conf                   # Автопересборка и перезапуск API в локальном контейнере
 ├── web/Dockerfile                # Multi-stage сборка web/dist + nginx с deploy/nginx.conf
 └── docker-compose.yml            # Совместный запуск api (Go) + web (nginx)
 ```
@@ -136,6 +138,16 @@
   - `location = /sw.js` и `location = /manifest.webmanifest`: `Cache-Control: no-cache` для своевременного обновления Service Worker и манифеста.
   - `location /assets/`: долгосрочное кэширование `Cache-Control: public, max-age=31536000, immutable`.
   - `location /`: раздача `web/dist` с SPA-fallback `try_files $uri $uri/ /index.html` и заголовками безопасности (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy: camera=(self)` для работы QR-сканера).
+
+### 5.2. Локальный запуск и отладка API в Docker
+
+- `Dockerfile` для Go API — многоэтапный: продакшен-этап собирает статический бинарник для `docker-compose.yml`; этап `dev` содержит только инструментарий (Go, `reflex`, Delve). Исходники в образ не копируются, а подключаются томом — только нужные серверу `go.mod`, `go.sum`, `cmd/`, `internal/` и `migrations/`, чтобы `reflex` не следил за остальным деревом (в частности, за `web/`).
+- `compose.dev.yaml` поднимает только сервис `api` из этапа `dev`: порт `8080` публикуется для запросов из Postman или браузера (`http://localhost:8080/api/v1/...`), порт `2345` — для Delve; база SQLite и кэши Go (`GOMODCACHE`, `GOCACHE`) лежат в именованных томах, чтобы пересборка оставалась быстрой; конфигурация (`JWT_SECRET`, `PUBLIC_BASE_URL` и др.) — в `.env`, шаблон `.env.example` коммитится.
+- Изменения в исходниках отслеживает `reflex` (`reflex.conf`, режим `-s`): он пересобирает сервер без оптимизаций (`-gcflags="all=-N -l"`) и перезапускает его под Delve в headless-режиме (`--headless=:2345 --accept-multiclient --continue`). Приложение работает и без подключённого отладчика; после каждой автопересборки сессия отладчика завершается, и IDE нужно подключиться заново.
+- Изменение `api/openapi.yaml` само по себе пересборку не вызывает: сначала выполняется `make generate-go` — сервер пересоберётся после обновления `internal/api/api.gen.go`.
+- Консольные команды выполняются в том же образе: `docker compose -f compose.dev.yaml run --rm api user create --name "<имя>"`. Пока фронтенда нет, ссылка входа не открывается в браузере: токен из её фрагмента (`#token=`) передаётся в `POST /api/v1/auth/exchange` из Postman.
+- `nginx` и HTTPS в локальной конфигурации пока не нужны. Они понадобятся на этапе проверки фронтенда на устройстве: камера и Service Worker требуют защищённого контекста, поэтому для QR-сканера и установки PWA на телефоне потребуется `nginx` с локальным сертификатом (например, `mkcert`).
+- **Риск — события файловой системы через том.** `reflex` узнаёт об изменениях от inotify и не умеет опрашивать файлы, а на Docker Desktop для macOS правки, сделанные на хосте, могут не доходить до контейнера. При реализации задачи 3.7 это проверяется на реальном изменении файла; если события не приходят, `reflex` запускается на хосте и перезапускает контейнер (`docker compose -f compose.dev.yaml restart api`).
 
 ### 6. Real-time синхронизация (SSE) и PWA-кэширование
 
@@ -236,7 +248,7 @@ items (
 
 ## API Contract Overview
 
-Базовый префикс: `/api/v1`. Все маршруты, кроме `/healthz`, `/api/v1/auth/exchange` и `/api/v1/auth/refresh`, требуют `Authorization: Bearer <access_token>`.
+`GET /healthz` обслуживается в корне сервера и наружу через `nginx` не проксируется — он нужен для healthcheck контейнера `api`. Остальные маршруты находятся под префиксом `/api/v1`, который объявлен в `servers` каждого path item спецификации. `oapi-codegen` не учитывает `servers`, поэтому при старте маршруты монтирует `api.Mount` (`internal/api/mount.go`): префикс каждой операции берётся из встроенной спецификации по правилам OpenAPI (servers операции → path item → корень). Все маршруты, кроме `/healthz`, `/api/v1/auth/exchange` и `/api/v1/auth/refresh`, требуют `Authorization: Bearer <access_token>`.
 
 | Метод и путь | Назначение | Доступ |
 |---|---|---|

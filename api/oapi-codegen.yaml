@@ -1,0 +1,13 @@
+package: api
+generate:
+  echo-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output: internal/api/api.gen.go
+output-options:
+  # Схемы SSE-событий не используются ни в одном ответе (поток описан как string),
+  # поэтому обрезка неиспользуемых компонентов их бы удалила.
+  skip-prune: true
+  # Различает «поле отсутствует» и «поле равно null» (семантика PATCH у опциональных полей товара).
+  nullable-type: true
