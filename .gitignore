@@ -1,0 +1,37 @@
+# IDE и ОС
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.swo
+
+# Бинарники Go и артефакты сборки
+/bin/
+/dist/
+*.exe
+*.out
+coverage.out
+coverage.html
+
+# Локальные базы SQLite
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# Окружение и секреты
+.env
+.env.local
+.env.*.local
+
+# Фронтенд (Node / Vite / PWA)
+web/node_modules/
+web/dist/
+web/dev-dist/
+web/.vite/
+web/coverage/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
